@@ -1,10 +1,13 @@
 /*
  * Native macOS launcher for Deer.app (CFBundleExecutable).
  *
- * Ensures each user's own Deer profile directory exists with the `vitre-profile`
- * marker required by config.js, sets XRE_PROFILE_PATH dynamically for that user's
- * $HOME, and execs Contents/MacOS/firefox in-place with argv[0] pointing at
- * .../Contents/MacOS/firefox (required by nsMacUtilsImpl::GetAppPath).
+ * Points Gecko at Contents/Resources/browser/application.ini via XUL_APP_FILE so
+ * Gecko's user app-data root is ~/Library/Application Support/Deer/ instead of
+ * ~/Library/Application Support/Firefox/ (which macOS TCC blocks third-party
+ * apps from reading). Ensures ~/Library/Application Support/Deer/Profile exists
+ * with the `vitre-profile` marker required by config.js, sets XRE_PROFILE_PATH,
+ * and execs Contents/MacOS/firefox in-place with argv[0] ending in
+ * /Contents/MacOS/firefox (required by nsMacUtilsImpl::GetAppPath).
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -63,12 +66,28 @@ int main(int argc, char **argv) {
     fprintf(stderr, "Deer: unexpected executable path %s\n", exe_real);
     return 3;
   }
-  *slash = '\0';
+  *slash = '\0'; /* .../Contents/MacOS */
 
   char firefox_path[PATH_MAX];
   int fn = snprintf(firefox_path, sizeof(firefox_path), "%s/firefox", exe_real);
   if (fn < 0 || (size_t)fn >= sizeof(firefox_path)) {
     fprintf(stderr, "Deer: engine path too long\n");
+    return 3;
+  }
+
+  char contents_dir[PATH_MAX];
+  snprintf(contents_dir, sizeof(contents_dir), "%s", exe_real);
+  char *macos_slash = strrchr(contents_dir, '/');
+  if (!macos_slash) {
+    fprintf(stderr, "Deer: unexpected Contents path %s\n", contents_dir);
+    return 3;
+  }
+  *macos_slash = '\0'; /* .../Contents */
+
+  char app_ini[PATH_MAX];
+  int an = snprintf(app_ini, sizeof(app_ini), "%s/Resources/browser/application.ini", contents_dir);
+  if (an < 0 || (size_t)an >= sizeof(app_ini)) {
+    fprintf(stderr, "Deer: application.ini path too long\n");
     return 3;
   }
 
@@ -110,7 +129,12 @@ int main(int argc, char **argv) {
     setenv("XRE_PROFILE_PATH", profile, 1);
   }
 
-  unsetenv("XUL_APP_FILE");
+  struct stat ini_st;
+  if (stat(app_ini, &ini_st) == 0 && S_ISREG(ini_st.st_mode)) {
+    setenv("XUL_APP_FILE", app_ini, 1);
+  } else {
+    unsetenv("XUL_APP_FILE");
+  }
   unsetenv("XRE_PROFILE_LOCAL_PATH");
   unsetenv("MOZ_NEW_INSTANCE");
   setenv("MOZ_CRASHREPORTER_DISABLE", "1", 1);

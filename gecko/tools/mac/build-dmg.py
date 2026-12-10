@@ -68,6 +68,7 @@ def main():
     ap = argparse.ArgumentParser(description='Build Deer macOS .dmg')
     ap.add_argument('--out', default='', help='output .dmg path (default gecko/release-mac/Deer-<version>-macOS-arm64.dmg)')
     ap.add_argument('--no-build', action='store_true', help='skip node tools/build.mjs')
+    ap.add_argument('--stage-only', action='store_true', help='stage Deer.app in dmg-root without running hdiutil')
     args = ap.parse_args()
     if sys.platform != 'darwin':
         sys.exit('macOS only')
@@ -141,6 +142,58 @@ def main():
     shutil.copyfile(LAUNCHER_BIN, launcher_dst)
     os.chmod(launcher_dst, 0o755)
 
+    # Write browser/application.ini so Gecko uses ~/Library/Application Support/Deer/
+    # instead of ~/Library/Application Support/Firefox/ (blocked by macOS TCC for third-party apps).
+    stock_ini_path = os.path.join(res, 'application.ini')
+    with open(stock_ini_path, 'r', encoding='utf-8') as f:
+        ini_lines = f.read().splitlines()
+    gecko_ver = '157.0'
+    build_id = ''
+    source_repo = 'https://hg.mozilla.org/releases/mozilla-release'
+    source_stamp = ''
+    app_id = '{ec8030f7-c20a-464f-9b0e-13a3a9e97384}'
+    for line in ini_lines:
+        if line.startswith('Version='):
+            gecko_ver = line.split('=', 1)[1].strip()
+        elif line.startswith('BuildID='):
+            build_id = line.split('=', 1)[1].strip()
+        elif line.startswith('SourceRepository='):
+            source_repo = line.split('=', 1)[1].strip()
+        elif line.startswith('SourceStamp='):
+            source_stamp = line.split('=', 1)[1].strip()
+        elif line.startswith('ID='):
+            app_id = line.split('=', 1)[1].strip()
+    browser_dir = os.path.join(res, 'browser')
+    os.makedirs(browser_dir, exist_ok=True)
+    with open(os.path.join(browser_dir, 'application.ini'), 'w', encoding='utf-8') as f:
+        f.write(
+            '[App]\n'
+            'Vendor=Deer\n'
+            'Name=Deer\n'
+            'Profile=Deer\n'
+            'RemotingName=deer\n'
+            f'Version={gecko_ver}\n'
+            f'BuildID={build_id}\n'
+            f'SourceRepository={source_repo}\n'
+            f'SourceStamp={source_stamp}\n'
+            f'ID={app_id}\n\n'
+            '[Gecko]\n'
+            f'MinVersion={gecko_ver}\n'
+            f'MaxVersion={gecko_ver}\n\n'
+            '[XRE]\n'
+            'EnableProfileMigrator=0\n\n'
+            '[Crash Reporter]\n'
+            'Enabled=0\n'
+        )
+    # Keep the stock Firefox User-Agent string when running under the Deer application.ini identity
+    plat_dir = os.path.join(res, 'defaults', 'vitre-platform')
+    os.makedirs(plat_dir, exist_ok=True)
+    major = gecko_ver.split('.', 1)[0]
+    with open(os.path.join(plat_dir, 'mac-ua.js'), 'w', encoding='utf-8') as f:
+        f.write(
+            f'pref("general.useragent.override", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:{major}.0) Gecko/20100101 Firefox/{major}.0");\n'
+        )
+
     # Rebrand Info.plist without hardcoding a local user's XRE_PROFILE_PATH
     plist_path = os.path.join(app_dir, 'Contents', 'Info.plist')
     with open(plist_path, 'rb') as f:
@@ -185,6 +238,10 @@ def main():
 
     # Standard drag-to-Applications symlink
     os.symlink('/Applications', os.path.join(dmg_root, 'Applications'))
+
+    if args.stage_only:
+        print(f'staged {app_dir}')
+        return
 
     if os.path.exists(dmg_out):
         os.remove(dmg_out)
