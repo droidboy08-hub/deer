@@ -890,9 +890,20 @@ export class FileTransfer {
     if (s.segments.length) return;
     if (s.ranges && s.total > 0) {
       // Cut at multiples of the block size, so each block sits inside one segment (RESUME-DESIGN.md 4.1).
+      // Distribute blocks evenly across all connections so all workers start immediately without stealing or socket churn.
       const bs = blockSize(s.total);
-      const size = Math.ceil(Math.ceil(s.total / this.connections()) / bs) * bs;
-      for (let start = 0; start < s.total; start += size) s.segments.push({ start, end: Math.min(s.total, start + size), received: 0 });
+      const conns = this.connections();
+      const totalBlocks = Math.floor(s.total / bs);
+      const numSegs = Math.max(1, Math.min(conns, totalBlocks));
+      const baseBlocks = Math.floor(totalBlocks / numSegs);
+      const extraBlocks = totalBlocks % numSegs;
+      let start = 0;
+      for (let i = 0; i < numSegs; i++) {
+        const blocks = baseBlocks + (i < extraBlocks ? 1 : 0);
+        const end = i === numSegs - 1 ? s.total : start + blocks * bs;
+        s.segments.push({ start, end, received: 0 });
+        start = end;
+      }
     } else {
       s.segments = [{ start: 0, end: s.total >= 0 ? s.total : -1, received: 0 }];
     }

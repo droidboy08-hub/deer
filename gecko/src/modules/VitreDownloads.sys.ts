@@ -4506,10 +4506,13 @@ class Manager {
         rec.received = run.transfer.received;
         rec.total = run.transfer instanceof StreamTransfer || run.transfer instanceof YtdlpTransfer ? run.transfer.estimate : run.transfer.state.total;
         run.samples.push({ t: now, bytes: rec.netBytes });
-        while (run.samples.length > 2 && now - run.samples[0].t > 3000) run.samples.shift();
+        while (run.samples.length > 2 && now - run.samples[0].t > 1500) run.samples.shift();
+        if (rec.netBytes > run.samples[0].bytes) {
+          while (run.samples.length > 2 && run.samples[0].bytes === run.samples[1].bytes) run.samples.shift();
+        }
         const first = run.samples[0];
         const span = (now - first.t) / 1000;
-        run.speed = span >= 0.5 ? (rec.netBytes - first.bytes) / span : run.speed;
+        run.speed = span >= 0.25 ? Math.max(0, (rec.netBytes - first.bytes) / span) : run.speed;
       }
       if (rec.state === 'downloading' && !run.phase) {
         rec.activeMs += dt;
